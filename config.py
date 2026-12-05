@@ -10,6 +10,7 @@ DATA_DIR = Path(__file__).resolve().parent / "data"
 RAW_ROOT = (DATA_DIR / "raw").resolve()
 CHUNKS_DIR = DATA_DIR / "chunks"
 INDEXES_DIR = DATA_DIR / "indexes"
+AGENT_DB_PATH = DATA_DIR / "agent" / "conversations.sqlite3"
 
 if not CORPUS.strip():
     raise ValueError("Set CORPUS in config.py, for example 'zh-cn/games'")

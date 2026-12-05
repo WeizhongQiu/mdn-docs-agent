@@ -33,7 +33,7 @@ uv run python -m rag
 | `data/indexes/zh-cn-games.fts5.sqlite3` | SQLite 数据库，保存 FTS5 倒排索引 |
 | `data/indexes/zh-cn-games.qdrant/` | Qdrant Local 持久化目录，保存向量和切片正文 |
 
-原始语料、切片、索引和 `.env` 都由 [.gitignore](.gitignore) 忽略。
+原始语料、切片、索引、Agent 会话数据库和 `.env` 都由 [.gitignore](.gitignore) 忽略。
 
 ## `data` 切片模块
 
@@ -96,6 +96,64 @@ for hit in hybrid_hits:
 
 三种函数都返回按相关性排序的列表，每条包含 `chunk_id`、`score` 和 `payload`。取到 `payload` 时，`text` 是原始切片正文，`heading_path` 和 `source_path` 可用于定位来源。
 
+## `agent` 问答模块
+
+Agent 由 LangGraph 的 `StateGraph` 驱动。路由节点选择检索、直接回复、追问或拒答。检索节点调用 `hybrid_search()`，证据判断节点根据切片正文决定能否作答。证据不足时默认允许改写查询并重新检索一次。答案的来源取自实际命中的切片。
+
+在根目录 `.env` 填写 DeepSeek API key。聊天使用 LangChain 的 `ChatDeepSeek`。向量检索仍使用建库时的嵌入模型，请同时配置原有的 `EMBEDDING_*`。
+
+```dotenv
+DEEPSEEK_API_BASE=https://api.deepseek.com
+DEEPSEEK_MODEL=deepseek-flash
+DEEPSEEK_API_KEY=
+```
+
+后端在服务生命周期内复用一个 RAG 会话和一个 [`MDNAgent`](agent/workflow.py) 实例。每段对话使用唯一的 `conversation_id`，后续追问沿用该 ID。
+
+```python
+from agent import MDNAgent
+from rag import open_session
+
+with open_session(), MDNAgent() as agent:
+    reply = agent.answer("浏览器游戏的游戏循环如何实现？", conversation_id="example")
+    follow_up = agent.answer("那怎么暂停？", conversation_id="example")
+    turns = agent.get_history("example", limit=20)
+```
+
+| 接口 | 用法 |
+| --- | --- |
+| `agent.answer(question, conversation_id=...)` | 使用当前会话记忆作答，成功结束后保存这一轮。返回 `decision`、`text` 和 `sources`，其中 `decision` 表示回答、追问或拒答。 |
+| `agent.get_history(conversation_id, limit=None)` | 按会话轮次读取已保存的问答。传入 `limit` 时返回最近几轮。每轮包含会话内的轮次 `id`、`question`、`reply` 和 UTC 时间 `created_at`。 |
+| `ConversationStore().get_history(conversation_id)` | 直接读取 SQLite 中的对话历史。 |
+
+LangGraph 的 `SqliteSaver` 以 `conversation_id` 作为 `thread_id`，保存最近几轮的 `MessagesState`。`MDNAgent()` 的 `history_turns` 默认为 6。`SqliteStore` 保存每轮完整问答、决策和引用，供后端读取历史。
+
+两者共用 `AGENT_DB_PATH` 指定的 SQLite 文件，默认位于 `data/agent/conversations.sqlite3`。服务重启后，用原来的 `conversation_id` 继续对话。
+
+## `backend` HTTP API
+
+建好当前语料的索引并填写根目录 `.env` 中的 `DEEPSEEK_API_KEY` 后，在仓库根目录启动 FastAPI。
+
+```bash
+uv run uvicorn backend.main:app --workers 1
+```
+
+Qdrant Local 的持久化目录由同一个进程打开，因此服务使用一个 worker。FastAPI 在启动时打开 RAG 会话和 Agent，关闭服务时释放连接。启动后可以从 [Swagger UI](http://127.0.0.1:8000/docs) 调用接口。
+
+| 方法和路径 | 用法 |
+| --- | --- |
+| `GET /health` | 返回服务状态。 |
+| `POST /api/chat` | JSON 请求包含 `question` 和可选的 `conversation_id`。省略 ID、传 `null` 或传空字符串时，服务创建新对话并返回生成的 ID。传已有 ID 时继续该对话，传未知 ID 时返回 `404`。响应还包含 `decision`、`text` 和 `sources`。 |
+| `GET /api/history` | 查询参数为 `conversation_id` 和可选的 `limit`。返回该会话中已完成的问答，顺序由旧到新。 |
+
+```bash
+curl http://127.0.0.1:8000/api/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"浏览器游戏的游戏循环如何实现？","conversation_id":""}'
+```
+
+追问时在请求体带上响应中的 `conversation_id`。读取历史时，将同一个 ID 传给 `GET /api/history`。
+
 ## 其他模块与内部接口
 
 | 文件 | 如何使用 |
@@ -106,3 +164,7 @@ for hit in hybrid_hits:
 | [`rag/fts5_store.py`](rag/fts5_store.py) | 在 SQLite 连接上调用 `initialize(connection)` 建表，再用 `upsert(connection, rows, tokenizer)` 写入 `(chunk_id, text)`。`search(connection, query, tokenizer, top_k)` 返回 ID 和相关性分数。|
 | [`rag/qdrant_store.py`](rag/qdrant_store.py) | 在 Qdrant 客户端上调用 `initialize(client, size, model)` 建集合或校验配置。`upsert(client, rows)` 写入 `(chunk_id, vector, payload)`。`search()` 查相似向量，`retrieve_payloads()` 按 ID 取正文和元数据。|
 | [`rag/retriever.py`](rag/retriever.py) | 实现三种查询和 RRF。业务代码通过 `from rag import dense_search, sparse_search, hybrid_search` 调用。|
+| [`agent/chat.py`](agent/chat.py) | `create_chat_model()` 读取 `DEEPSEEK_*` 配置并创建 `ChatDeepSeek`。|
+| [`agent/memory.py`](agent/memory.py) | 用 LangChain 的 `trim_messages()` 更新 LangGraph message state 中的最近对话。|
+| [`agent/storage.py`](agent/storage.py) | 打开 LangGraph 的 `SqliteSaver` 和 `SqliteStore`，按已提交的会话轮次读取历史。|
+| [`agent/workflow.py`](agent/workflow.py) | `MDNAgent.answer()` 调用已编译的 LangGraph。可用 `agent.graph.get_graph().draw_mermaid()` 查看节点和分支。|
