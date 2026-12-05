@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from itertools import islice
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from uuid import UUID, uuid5
+from uuid import NAMESPACE_DNS, uuid5
 
 import yaml
 from langchain_text_splitters import (
@@ -15,9 +15,10 @@ from langchain_text_splitters import (
     RecursiveCharacterTextSplitter,
 )
 
+from config import CHUNKS_DIR, CORPUS_PATH, JSONL_PATH, RAW_ROOT
 
-RAW_ROOT = (Path(__file__).resolve().parent / "raw").resolve()
-PROJECT_NAMESPACE = UUID("2ddd3628-ee87-4cfe-84fb-20f135381089")
+
+PROJECT_NAMESPACE = uuid5(NAMESPACE_DNS, "mdn-docs-agent")
 FRONT_MATTER_END = re.compile(r"^---[ \t]*(?:\n|$)", re.MULTILINE)
 MARKDOWN_HEADERS = [("##", "h2"), ("###", "h3"), ("####", "h4")]
 PROSE_SEPARATORS = [r"\n[ \t]*\n", r"[。！？!?；;]|\.(?=\s)", r"\n", r"[ \t]+", ""]
@@ -196,10 +197,10 @@ def export_chunks(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", required=True, type=Path,
-                        help="Directory to scan recursively")
-    parser.add_argument("--output", required=True,
-                        type=Path, help="Destination JSONL file")
+    parser.add_argument("--input", type=Path,
+                        help="Directory to scan recursively (default: CORPUS in config.py)")
+    parser.add_argument("--output", type=Path,
+                        help="Destination JSONL file (default: data/chunks/<input-name>.chunks.jsonl)")
     parser.add_argument("--source-root", type=Path,
                         help="Base directory for the source_path field")
     parser.add_argument("--chunk-size", type=int, default=1200,
@@ -210,9 +211,21 @@ def main() -> None:
                         help="Maximum number of pages to read")
     args = parser.parse_args()
 
-    input_dir = args.input.resolve()
+    input_dir = CORPUS_PATH
+    output = JSONL_PATH
+    if args.input is not None:
+        input_dir = args.input.resolve()
+        if not input_dir.is_dir() and not args.input.is_absolute():
+            input_dir = (RAW_ROOT / args.input).resolve()
+        if input_dir.is_relative_to(RAW_ROOT):
+            name = "-".join(input_dir.relative_to(RAW_ROOT).parts) or RAW_ROOT.name
+        else:
+            name = input_dir.name or "root"
+        output = CHUNKS_DIR / f"{name}.chunks.jsonl"
     if not input_dir.is_dir():
         parser.error(f"Input directory does not exist: {input_dir}")
+    if args.output is not None:
+        output = args.output
     source_root = args.source_root.resolve() if args.source_root else None
     if source_root is not None and not input_dir.is_relative_to(source_root):
         parser.error("--input must be inside --source-root")
@@ -220,7 +233,7 @@ def main() -> None:
         parser.error("Require 0 <= --chunk-overlap < --chunk-size")
     if args.max_files is not None and args.max_files < 1:
         parser.error("--max-files must be positive")
-    if args.output.name == "index.md":
+    if output.name == "index.md":
         parser.error(
             "Choose a JSONL output path to avoid replacing an MDN page")
 
@@ -228,14 +241,14 @@ def main() -> None:
         page_count, chunk_count = export_chunks(
             islice(mdn_pages(input_dir), args.max_files),
             source_root,
-            args.output,
+            output,
             args.chunk_size,
             args.chunk_overlap,
         )
     except (OSError, ValueError) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
     print(
-        f"Exported {chunk_count} chunks from {page_count} pages to {args.output}")
+        f"Exported {chunk_count} chunks from {page_count} pages to {output}")
 
 
 if __name__ == "__main__":
