@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
@@ -9,6 +10,8 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from pydantic import BaseModel, StringConstraints
 
 from agent import AgentReply, ConversationTurn, MDNAgent
+from config import CORPUS_PATH, RAW_ROOT
+from data.markdown import read_page
 from rag import open_session
 
 
@@ -23,6 +26,11 @@ class ChatRequest(BaseModel):
 
 class ChatReply(AgentReply):
     conversation_id: str
+
+
+class SourceDocument(BaseModel):
+    title: str | None
+    text: str
 
 
 @asynccontextmanager
@@ -68,3 +76,30 @@ def history(
     limit: Annotated[int | None, Query(ge=0)] = None,
 ) -> list[ConversationTurn]:
     return agent.get_history(conversation_id, limit=limit)
+
+
+@app.get("/api/source")
+def source_document(source_path: Annotated[NonBlank, Query()]) -> SourceDocument:
+    relative = Path(source_path)
+    if (
+        relative.is_absolute()
+        or relative.name != "index.md"
+        or ".." in relative.parts
+        or "\x00" in source_path
+    ):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Source file not found")
+
+    # Fall back to the corpus and its ancestors for exports using --source-root.
+    for root in dict.fromkeys((RAW_ROOT, CORPUS_PATH, *CORPUS_PATH.parents)):
+        try:
+            path = (root / relative).resolve(strict=True)
+            if not path.is_relative_to(RAW_ROOT) or path.name != "index.md" or not path.is_file():
+                continue
+            title, text = read_page(path)
+        except (OSError, RuntimeError):
+            continue
+        except ValueError as error:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Invalid Markdown file") from error
+        return SourceDocument(title=title, text=text)
+
+    raise HTTPException(status.HTTP_404_NOT_FOUND, "Source file not found")

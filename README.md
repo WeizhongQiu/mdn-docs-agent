@@ -145,6 +145,7 @@ Qdrant Local 的持久化目录由同一个进程打开，因此服务使用一�
 | `GET /health` | 返回服务状态。 |
 | `POST /api/chat` | JSON 请求包含 `question` 和可选的 `conversation_id`。省略 ID、传 `null` 或传空字符串时，服务创建新对话并返回生成的 ID。传已有 ID 时继续该对话，传未知 ID 时返回 `404`。响应还包含 `decision`、`text` 和 `sources`。 |
 | `GET /api/history` | 查询参数为 `conversation_id` 和可选的 `limit`。返回该会话中已完成的问答，顺序由旧到新。 |
+| `GET /api/source` | 用问答返回的 `source_path` 读取 `data/raw/` 中对应文档的标题和 Markdown 正文。 |
 
 ```bash
 curl http://127.0.0.1:8000/api/chat \
@@ -153,6 +154,20 @@ curl http://127.0.0.1:8000/api/chat \
 ```
 
 追问时在请求体带上响应中的 `conversation_id`。读取历史时，将同一个 ID 传给 `GET /api/history`。
+
+## `frontend` 聊天页面
+
+先按上面的命令启动后端，再在另一个终端启动 Vue 前端。
+
+```bash
+cd frontend
+pnpm install
+pnpm dev
+```
+
+打开 [聊天页面](http://localhost:5173)。Vite 将 `/api` 请求转发给本机 `127.0.0.1:8000` 的 FastAPI。浏览器记住当前对话的 ID，刷新后从后端恢复历史。点击「新对话」开启另一段对话。回答由 `markdown-it` 渲染。每条回答按文件路径列出来源，同一文档只出现一次。点击来源标题，可在弹窗中阅读本地文档的 Markdown 正文。
+
+在 `frontend/` 执行 `pnpm build` 可将静态文件构建到 `dist/`。
 
 ## 其他模块与内部接口
 

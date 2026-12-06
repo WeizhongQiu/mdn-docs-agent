@@ -9,17 +9,16 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import NAMESPACE_DNS, uuid5
 
-import yaml
 from langchain_text_splitters import (
     ExperimentalMarkdownSyntaxTextSplitter,
     RecursiveCharacterTextSplitter,
 )
 
 from config import CHUNKS_DIR, CORPUS_PATH, JSONL_PATH, RAW_ROOT
+from data.markdown import read_page
 
 
 PROJECT_NAMESPACE = uuid5(NAMESPACE_DNS, "mdn-docs-agent")
-FRONT_MATTER_END = re.compile(r"^---[ \t]*(?:\n|$)", re.MULTILINE)
 MARKDOWN_HEADERS = [("##", "h2"), ("###", "h3"), ("####", "h4")]
 PROSE_SEPARATORS = [r"\n[ \t]*\n", r"[。！？!?；;]|\.(?=\s)", r"\n", r"[ \t]+", ""]
 
@@ -56,27 +55,6 @@ class MDNMarkdownSplitter(ExperimentalMarkdownSyntaxTextSplitter):
     def _match_horz(line: str) -> None:
         # Keep horizontal rules in the Markdown content.
         return None
-
-
-def read_page(path: Path) -> tuple[str | None, str]:
-    text = path.read_text(encoding="utf-8-sig")
-    first_line, _, remainder = text.partition("\n")
-    if first_line.rstrip() != "---":
-        return None, text
-
-    end = FRONT_MATTER_END.search(remainder)
-    if end is None:
-        raise ValueError(f"Unclosed front matter in {path}")
-
-    try:
-        # Preserve titles that YAML would otherwise interpret as numbers or booleans.
-        metadata = yaml.load(remainder[:end.start()], Loader=yaml.BaseLoader)
-    except yaml.YAMLError as error:
-        raise ValueError(f"Invalid front matter in {path}: {error}") from error
-    if metadata is not None and not isinstance(metadata, dict):
-        raise ValueError(f"Expected a front matter mapping in {path}")
-    title = metadata.get("title") if metadata else None
-    return (title if isinstance(title, str) else None), remainder[end.end():]
 
 
 def split_code(text: str, size: int) -> Iterator[str]:
