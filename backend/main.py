@@ -7,12 +7,17 @@ from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StringConstraints
 
 from agent import AgentReply, ConversationTurn, MDNAgent
 from config import CORPUS_PATH, RAW_ROOT
 from data.markdown import read_page
 from rag import open_session
+
+
+FRONTEND_DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 
 
 NonBlank = Annotated[str, StringConstraints(
@@ -103,3 +108,11 @@ def source_document(source_path: Annotated[NonBlank, Query()]) -> SourceDocument
         return SourceDocument(title=title, text=text)
 
     raise HTTPException(status.HTTP_404_NOT_FOUND, "Source file not found")
+
+
+if (FRONTEND_DIST / "index.html").is_file() and (FRONTEND_DIST / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="frontend-assets")
+
+    @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+    def frontend() -> FileResponse:
+        return FileResponse(FRONTEND_DIST / "index.html")

@@ -157,7 +157,21 @@ curl http://127.0.0.1:8000/api/chat \
 
 ## `frontend` 聊天页面
 
-先按上面的命令启动后端，再在另一个终端启动 Vue 前端。
+### 通过 FastAPI 提供页面
+
+在仓库根目录构建前端并启动 FastAPI。
+
+```bash
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir frontend build
+uv run uvicorn backend.main:app --workers 1
+```
+
+打开 [聊天页面](http://127.0.0.1:8000/)。FastAPI 直接提供 `frontend/dist/` 中的构建产物，页面和 `/api` 共用端口 8000。每次修改前端后重新构建即可更新页面。
+
+### 前端开发
+
+先启动后端，再在另一个终端启动 Vite。
 
 ```bash
 cd frontend
@@ -165,9 +179,9 @@ pnpm install
 pnpm dev
 ```
 
-打开 [聊天页面](http://localhost:5173)。Vite 将 `/api` 请求转发给本机 `127.0.0.1:8000` 的 FastAPI。浏览器记住当前对话的 ID，刷新后从后端恢复历史。点击「新对话」开启另一段对话。回答由 `markdown-it` 渲染。每条回答按文件路径列出来源，同一文档只出现一次。点击来源标题，可在弹窗中阅读本地文档的 Markdown 正文。
+打开 [Vite 开发页面](http://localhost:5173)。Vite 将 `/api` 请求转发给本机 `127.0.0.1:8000` 的 FastAPI。
 
-在 `frontend/` 执行 `pnpm build` 可将静态文件构建到 `dist/`。
+浏览器记住当前对话的 ID，刷新后从后端恢复历史。点击「新对话」开启另一段对话。回答由 `markdown-it` 渲染。每条回答按文件路径列出来源，同一文档只出现一次。点击来源标题，可在弹窗中阅读本地文档的 Markdown 正文。
 
 ## 其他模块与内部接口
 
